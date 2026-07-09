@@ -1,5 +1,6 @@
 import streamlit as st
 from google import genai
+from openai import OpenAI
 from bs4 import BeautifulSoup
 from pathlib import Path
 import re
@@ -18,11 +19,12 @@ st.set_page_config(
 
 
 # ============================================================
-# CUSTOM CSS
+# CSS
 # ============================================================
 
 st.markdown("""
 <style>
+
 .block-container {
     max-width: 1050px;
     padding-top: 2rem;
@@ -43,20 +45,18 @@ st.markdown("""
 
 .hero-icon {
     font-size: 3.8rem;
-    line-height: 1;
 }
 
 .hero-title {
     font-size: clamp(2.2rem, 5vw, 3.7rem);
     font-weight: 800;
-    line-height: 1.2;
-    margin-top: 15px;
+    margin-top: 10px;
 }
 
 .hero-subtitle {
     color: #94a3b8;
     font-size: 1.08rem;
-    margin-top: 12px;
+    margin-top: 10px;
 }
 
 .info-card {
@@ -65,7 +65,6 @@ st.markdown("""
     border-radius: 20px;
     padding: 24px;
     margin-bottom: 22px;
-    box-shadow: 0 10px 35px rgba(0, 0, 0, 0.20);
 }
 
 .info-title {
@@ -76,7 +75,6 @@ st.markdown("""
 
 .info-text {
     color: #cbd5e1;
-    font-size: 1rem;
     line-height: 1.7;
 }
 
@@ -104,11 +102,7 @@ st.markdown("""
     width: 100%;
     min-height: 3rem;
     border-radius: 12px;
-    font-weight: 650;
-}
-
-[data-testid="stTextInput"] input {
-    border-radius: 12px;
+    font-weight: 600;
 }
 
 .footer {
@@ -116,23 +110,8 @@ st.markdown("""
     color: #64748b;
     font-size: 0.9rem;
     padding-top: 35px;
-    padding-bottom: 10px;
 }
 
-@media (max-width: 768px) {
-    .block-container {
-        padding-left: 1rem;
-        padding-right: 1rem;
-    }
-
-    .hero-icon {
-        font-size: 3rem;
-    }
-
-    .hero-title {
-        font-size: 2.2rem;
-    }
-}
 </style>
 """, unsafe_allow_html=True)
 
@@ -142,11 +121,12 @@ st.markdown("""
 # ============================================================
 
 BASE_DIR = Path(__file__).resolve().parent
+
 HTML_PATH = BASE_DIR / "samsung.htm"
 
 
 # ============================================================
-# LOAD SAMSUNG DOCUMENT
+# LOAD DOCUMENT
 # ============================================================
 
 @st.cache_data
@@ -161,10 +141,11 @@ def load_document():
         encoding="utf-8",
         errors="ignore"
     ) as file:
-        html_content = file.read()
+
+        html = file.read()
 
     soup = BeautifulSoup(
-        html_content,
+        html,
         "html.parser"
     )
 
@@ -178,6 +159,7 @@ def load_document():
         "footer",
         "nav"
     ]):
+
         tag.decompose()
 
     text = soup.get_text(
@@ -198,15 +180,16 @@ document_text = load_document()
 
 
 if document_text is None:
+
     st.error(
-        "samsung.htm file was not found. "
-        "Place samsung.htm in the same folder as app.py."
+        "samsung.htm file was not found."
     )
+
     st.stop()
 
 
 # ============================================================
-# CREATE DOCUMENT CHUNKS
+# CREATE CHUNKS
 # ============================================================
 
 @st.cache_data
@@ -222,9 +205,9 @@ def create_chunks(
 
     while start < len(text):
 
-        end = start + chunk_size
-
-        chunk = text[start:end].strip()
+        chunk = text[
+            start:start + chunk_size
+        ].strip()
 
         if chunk:
             chunks.append(chunk)
@@ -238,7 +221,7 @@ document_chunks = create_chunks(document_text)
 
 
 # ============================================================
-# RETRIEVAL FUNCTIONS
+# RETRIEVAL
 # ============================================================
 
 def get_words(text):
@@ -265,81 +248,66 @@ def retrieve_context(
 
         chunk_words = get_words(chunk)
 
-        matching_words = question_words.intersection(
-            chunk_words
+        score = len(
+            question_words.intersection(
+                chunk_words
+            )
         )
 
-        score = len(matching_words)
-
         if score > 0:
+
             scored_chunks.append(
                 (score, chunk)
             )
 
     scored_chunks.sort(
-        key=lambda item: item[0],
+        key=lambda x: x[0],
         reverse=True
     )
 
-    selected_chunks = [
+    selected = [
+
         chunk
+
         for score, chunk
+
         in scored_chunks[:top_k]
+
     ]
 
-    return "\n\n---\n\n".join(selected_chunks)
+    return "\n\n---\n\n".join(selected)
 
 
 # ============================================================
-# GENERATE ANSWER
+# CREATE PROMPT
 # ============================================================
 
-def generate_answer(
-    question,
-    api_key
-):
+def create_prompt(question, context):
 
-    context = retrieve_context(
-        question,
-        document_chunks
-    )
-
-    if not context:
-        return (
-            "I could not find information related to your "
-            "question in the available support information."
-        )
-
-    client = genai.Client(
-        api_key=api_key
-    )
-
-    prompt = f"""
+    return f"""
 You are a Samsung Washing Machine Support Assistant.
 
-Answer the user's question using ONLY the support information
-provided below.
+Answer the user's question ONLY using the provided support
+information.
 
-STRICT RULES:
+RULES:
 
 1. Use only the provided support information.
 
 2. Do not use outside knowledge.
 
-3. Do not invent washing modes, settings, temperatures,
-durations, features, specifications, or troubleshooting steps.
+3. Do not invent information.
 
-4. If the support information does not contain enough
-information to answer the question, say:
+4. If the answer is unavailable, respond:
 
 "I could not find this information in the available support information."
 
-5. Answer directly and clearly.
+5. Give clear and concise answers.
 
 6. Use bullet points when useful.
 
-7. Do not mention API providers, AI models, prompts,
-documents, retrieval, context, or internal processing.
+7. Do not mention APIs, AI models, prompts,
+retrieval systems, context, or internal processing.
 
 SUPPORT INFORMATION:
 
@@ -352,19 +320,118 @@ USER QUESTION:
 ANSWER:
 """
 
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=prompt
+
+# ============================================================
+# GENERATE ANSWER
+# ============================================================
+
+def generate_answer(
+    question,
+    api_key,
+    provider
+):
+
+    context = retrieve_context(
+        question,
+        document_chunks
     )
 
-    if response.text:
+    if not context:
+
+        return (
+            "I could not find information related "
+            "to your question."
+        )
+
+
+    prompt = create_prompt(
+        question,
+        context
+    )
+
+
+    # GEMINI
+
+    if provider == "Gemini":
+
+        client = genai.Client(
+            api_key=api_key
+        )
+
+        response = (
+            client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt
+            )
+        )
+
         return response.text.strip()
 
-    return "Unable to generate an answer."
+
+    # OPENAI
+
+    elif provider == "OpenAI":
+
+        client = OpenAI(
+            api_key=api_key
+        )
+
+        response = client.responses.create(
+
+            model="gpt-4.1-mini",
+
+            input=prompt
+
+        )
+
+        return response.output_text.strip()
 
 
 # ============================================================
-# INITIALIZE SESSION STATE
+# VERIFY API KEY
+# ============================================================
+
+def verify_api_key(
+    api_key,
+    provider
+):
+
+
+    if provider == "Gemini":
+
+        client = genai.Client(
+            api_key=api_key
+        )
+
+        response = (
+            client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents="Reply only with OK."
+            )
+        )
+
+        return bool(response.text)
+
+
+    elif provider == "OpenAI":
+
+        client = OpenAI(
+            api_key=api_key
+        )
+
+        response = client.responses.create(
+
+            model="gpt-4.1-mini",
+
+            input="Reply only with OK."
+
+        )
+
+        return bool(response.output_text)
+
+
+# ============================================================
+# SESSION STATE
 # ============================================================
 
 if "messages" not in st.session_state:
@@ -379,6 +446,10 @@ if "assistant_active" not in st.session_state:
     st.session_state.assistant_active = False
 
 
+if "active_provider" not in st.session_state:
+    st.session_state.active_provider = ""
+
+
 if "pending_question" not in st.session_state:
     st.session_state.pending_question = None
 
@@ -389,7 +460,9 @@ if "pending_question" not in st.session_state:
 
 with st.sidebar:
 
-    st.title("🧺 Washing Machine Assistant")
+    st.title(
+        "🧺 Washing Machine Assistant"
+    )
 
     st.caption(
         "Smart Washing Machine Support System"
@@ -400,10 +473,16 @@ with st.sidebar:
     st.subheader("Assistant Status")
 
     if st.session_state.assistant_active:
-        st.success("Assistant Active")
+
+        st.success(
+            "Assistant Active"
+        )
 
     else:
-        st.warning("Assistant Not Activated")
+
+        st.warning(
+            "Assistant Not Activated"
+        )
 
     st.divider()
 
@@ -421,26 +500,32 @@ with st.sidebar:
         "🗑️ Clear Conversation",
         use_container_width=True
     ):
+
         st.session_state.messages = []
-        st.session_state.pending_question = None
+
         st.rerun()
+
 
     if st.session_state.assistant_active:
 
         if st.button(
-            "🔒 Remove API Key",
+            "🔒 Deactivate Assistant",
             use_container_width=True
         ):
+
             st.session_state.api_key = ""
+
+            st.session_state.active_provider = ""
+
             st.session_state.assistant_active = False
+
             st.session_state.messages = []
-            st.session_state.pending_question = None
+
             st.rerun()
 
 
 # ============================================================
-# HERO SECTION
-# IMPORTANT: Compact HTML prevents literal tags from appearing.
+# HERO
 # ============================================================
 
 st.markdown(
@@ -450,90 +535,129 @@ st.markdown(
 
 
 # ============================================================
-# API KEY ACTIVATION SECTION
+# ACTIVATION SECTION
 # ============================================================
 
 if not st.session_state.assistant_active:
 
     st.markdown(
-        '<div class="info-card"><div class="info-title">🔑 Activate Assistant</div><div class="info-text">Enter your API key below to activate the washing machine support assistant. After successful activation, you can ask questions related to the available washing machine support information.</div></div>',
+        '<div class="info-card"><div class="info-title">🔑 Activate Assistant</div><div class="info-text">Select your API provider and enter a valid API key to activate the assistant.</div></div>',
         unsafe_allow_html=True
     )
 
+
+    provider = st.selectbox(
+
+        "Select API Provider",
+
+        [
+            "Gemini",
+            "OpenAI"
+        ]
+
+    )
+
+
     entered_api_key = st.text_input(
+
         "API Key",
+
         type="password",
+
         placeholder="Enter your API key..."
+
     )
 
-    activate_button = st.button(
+
+    if st.button(
+
         "Activate Assistant",
+
         type="primary",
+
         use_container_width=True
-    )
 
-    if activate_button:
+    ):
 
-        cleaned_api_key = entered_api_key.strip()
 
-        if not cleaned_api_key:
+        cleaned_key = (
+            entered_api_key.strip()
+        )
+
+
+        if not cleaned_key:
 
             st.warning(
-                "Please enter your API key."
+                "Please enter an API key."
             )
+
 
         else:
 
+
             with st.spinner(
-                "Activating assistant..."
+                "Verifying API key..."
             ):
+
 
                 try:
 
-                    test_client = genai.Client(
-                        api_key=cleaned_api_key
+
+                    valid = verify_api_key(
+
+                        cleaned_key,
+
+                        provider
+
                     )
 
-                    test_response = (
-                        test_client.models.generate_content(
-                            model="gemini-2.5-flash",
-                            contents="Reply only with OK."
-                        )
-                    )
 
-                    if test_response.text:
+                    if valid:
+
 
                         st.session_state.api_key = (
-                            cleaned_api_key
+                            cleaned_key
                         )
 
+
+                        st.session_state.active_provider = (
+                            provider
+                        )
+
+
                         st.session_state.assistant_active = True
+
 
                         st.success(
                             "Assistant activated successfully."
                         )
 
+
                         st.rerun()
+
 
                     else:
 
+
                         st.error(
-                            "Unable to verify the API key."
+                            "Unable to verify API key."
                         )
 
-                except Exception:
+
+                except Exception as error:
+
 
                     st.error(
-                        "The API key could not be verified. "
-                        "Check the key and try again."
+                        f"Activation failed: {error}"
                     )
 
 
 # ============================================================
-# ACTIVE ASSISTANT SECTION
+# ACTIVE ASSISTANT
 # ============================================================
 
 else:
+
 
     st.markdown(
         '<div class="info-card"><div class="info-title">How can I help you?</div><div class="info-text">Ask questions about washing modes, fabric care, cycle features, washing settings, and usage information.</div></div>',
@@ -541,97 +665,125 @@ else:
     )
 
 
-    # ========================================================
-    # DISPLAY CHAT HISTORY
-    # ========================================================
+    # CHAT HISTORY
 
     for message in st.session_state.messages:
 
         with st.chat_message(
             message["role"]
         ):
+
             st.markdown(
                 message["content"]
             )
 
 
-    # ========================================================
     # QUESTION INPUT
-    # ========================================================
 
     typed_question = st.chat_input(
         "Ask your question..."
     )
 
 
-    # ========================================================
     # SUGGESTED QUESTIONS
-    # ========================================================
 
     st.markdown(
         '<div class="suggestion-title">Suggested Questions</div>',
         unsafe_allow_html=True
     )
 
+
     suggestions = [
+
         "What does the Cotton cycle do?",
+
         "Which cycle should I use for wool?",
+
         "What is the Bedding cycle?",
+
         "When should I use the Delicates cycle?"
+
     ]
 
-    suggestion_col1, suggestion_col2 = st.columns(2)
 
-    with suggestion_col1:
+    col1, col2 = st.columns(2)
+
+
+    with col1:
+
 
         if st.button(
+
             suggestions[0],
-            key="suggestion_1",
+
+            key="suggestion1",
+
             use_container_width=True
+
         ):
+
             st.session_state.pending_question = (
                 suggestions[0]
             )
 
+
         if st.button(
+
             suggestions[2],
-            key="suggestion_3",
+
+            key="suggestion3",
+
             use_container_width=True
+
         ):
+
             st.session_state.pending_question = (
                 suggestions[2]
             )
 
-    with suggestion_col2:
+
+    with col2:
+
 
         if st.button(
+
             suggestions[1],
-            key="suggestion_2",
+
+            key="suggestion2",
+
             use_container_width=True
+
         ):
+
             st.session_state.pending_question = (
                 suggestions[1]
             )
 
+
         if st.button(
+
             suggestions[3],
-            key="suggestion_4",
+
+            key="suggestion4",
+
             use_container_width=True
+
         ):
+
             st.session_state.pending_question = (
                 suggestions[3]
             )
 
 
-    # ========================================================
     # SELECT QUESTION
-    # ========================================================
 
     question = None
+
 
     if typed_question:
 
         question = typed_question.strip()
+
 
     elif st.session_state.pending_question:
 
@@ -642,45 +794,68 @@ else:
         st.session_state.pending_question = None
 
 
-    # ========================================================
     # PROCESS QUESTION
-    # ========================================================
 
     if question:
 
+
         st.session_state.messages.append({
+
             "role": "user",
+
             "content": question
+
         })
 
+
         with st.chat_message("user"):
+
             st.markdown(question)
+
 
         with st.chat_message("assistant"):
 
+
             with st.spinner(
+
                 "Searching for the best answer..."
+
             ):
+
 
                 try:
 
+
                     answer = generate_answer(
+
                         question,
-                        st.session_state.api_key
+
+                        st.session_state.api_key,
+
+                        st.session_state.active_provider
+
                     )
 
-                except Exception:
+
+                except Exception as error:
+
 
                     answer = (
-                        "Unable to process your request. "
-                        "Please try again."
+
+                        f"Unable to process request: {error}"
+
                     )
+
 
             st.markdown(answer)
 
+
         st.session_state.messages.append({
+
             "role": "assistant",
+
             "content": answer
+
         })
 
 
